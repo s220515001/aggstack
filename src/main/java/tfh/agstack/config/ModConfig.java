@@ -30,16 +30,25 @@ public class ModConfig {
     public String configKey = "key.keyboard.p";
     public boolean allowWeaponDifferentMaterial = false;
     public boolean allowArmorDifferentMaterial = false;
-
-    // 垃圾桶配置
+    public boolean allowStackableAggregation = false;
+    public boolean disableScrollWhileSprinting = false;
     public boolean trashEnabled = true;
     public int trashRetentionSeconds = 30;
+
+    // ==================== 共鸣附魔配置 ====================
+    public boolean resonanceEnabled = false;
+    public ResonanceStrategy resonanceValueStrategy = ResonanceStrategy.HIGHEST;
+    public ResonanceStrategy resonanceEnchantmentStrategy = ResonanceStrategy.HIGHEST;
+    public int resonanceEnchantmentStackLimit = 0;
+    public int resonanceDurabilityLimit = 3;
+    public int resonanceLowDurabilityThreshold = 5;
 
     public Set<String> blacklistedItems = new HashSet<>();
 
     public enum ExpandBehavior { HOLD, TOGGLE, CLICK_OUTSIDE }
     public enum TransferPriority { PRIMARY_FIRST, FIFO }
     public enum DeathDrop { SPLIT, KEEP_ALL }
+    public enum ResonanceStrategy { HIGHEST, STACK }
 
     public static final PacketCodec<RegistryByteBuf, ModConfig> PACKET_CODEC =
             PacketCodec.of((value, buf) -> {
@@ -59,9 +68,17 @@ public class ModConfig {
                 }
                 buf.writeBoolean(value.allowWeaponDifferentMaterial);
                 buf.writeBoolean(value.allowArmorDifferentMaterial);
-                // 垃圾桶
                 buf.writeBoolean(value.trashEnabled);
                 buf.writeInt(value.trashRetentionSeconds);
+                buf.writeBoolean(value.allowStackableAggregation);
+                buf.writeBoolean(value.disableScrollWhileSprinting);
+                // 共鸣附魔
+                buf.writeBoolean(value.resonanceEnabled);
+                buf.writeEnumConstant(value.resonanceValueStrategy);
+                buf.writeEnumConstant(value.resonanceEnchantmentStrategy);
+                buf.writeInt(value.resonanceEnchantmentStackLimit);
+                buf.writeInt(value.resonanceDurabilityLimit);
+                buf.writeInt(value.resonanceLowDurabilityThreshold);
             }, buf -> {
                 ModConfig config = new ModConfig();
                 config.enabled = buf.readBoolean();
@@ -82,9 +99,17 @@ public class ModConfig {
                 config.blacklistedItems = blacklist;
                 config.allowWeaponDifferentMaterial = buf.readBoolean();
                 config.allowArmorDifferentMaterial = buf.readBoolean();
-                // 垃圾桶
                 config.trashEnabled = buf.readBoolean();
                 config.trashRetentionSeconds = buf.readInt();
+                config.allowStackableAggregation = buf.readBoolean();
+                config.disableScrollWhileSprinting = buf.readBoolean();
+                // 共鸣附魔
+                config.resonanceEnabled = buf.readBoolean();
+                config.resonanceValueStrategy = buf.readEnumConstant(ResonanceStrategy.class);
+                config.resonanceEnchantmentStrategy = buf.readEnumConstant(ResonanceStrategy.class);
+                config.resonanceEnchantmentStackLimit = buf.readInt();
+                config.resonanceDurabilityLimit = buf.readInt();
+                config.resonanceLowDurabilityThreshold = buf.readInt();
                 return config;
             });
 
@@ -97,7 +122,8 @@ public class ModConfig {
     public static void load() {
         if (CONFIG_PATH.toFile().exists()) {
             try (Reader reader = new FileReader(CONFIG_PATH.toFile())) {
-                INSTANCE = GSON.fromJson(reader, ModConfig.class);
+                ModConfig loaded = GSON.fromJson(reader, ModConfig.class);
+                if (loaded != null) INSTANCE = loaded;
                 Agstack.LOGGER.info("Config loaded");
             } catch (IOException e) {
                 Agstack.LOGGER.error("Failed to load config", e);
@@ -144,7 +170,6 @@ public class ModConfig {
     private String getComponentSignature(ItemStack stack) {
         ComponentMap components = stack.getComponents();
         if (components.isEmpty()) return "";
-
         StringBuilder sig = new StringBuilder();
         var potionContents = components.get(DataComponentTypes.POTION_CONTENTS);
         if (potionContents != null) {

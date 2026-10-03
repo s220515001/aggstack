@@ -9,10 +9,6 @@ import tfh.agstack.rule.RuleManager.RuleMatch;
 
 public class AggregationHelper {
 
-    /**
-     * 获取两个物品的聚合信息（是否允许聚合以及最大子物品数量）。
-     * 优先级：JSON规则 → 游戏内配置 → 默认行为。
-     */
     public static AggregationResult getAggregationInfo(ItemStack a, ItemStack b) {
         if (a.isEmpty() || b.isEmpty()) return AggregationResult.DENIED;
 
@@ -27,9 +23,15 @@ public class AggregationHelper {
         ModConfig config = ModConfig.get();
         if (config.isBlacklisted(a) || config.isBlacklisted(b)) return AggregationResult.DENIED;
 
+        // 新增：如果不允许堆叠物品聚合，且任一物品可堆叠（maxCount > 1），则拒绝
+        if (!config.allowStackableAggregation) {
+            if (a.getMaxCount() > 1 || b.getMaxCount() > 1) {
+                return AggregationResult.DENIED;
+            }
+        }
+
         // 3. 硬编码开关
         if (a.getItem() == b.getItem()) {
-            // 完全相同物品，允许聚合，上限为 config.maxSubItems
             return AggregationResult.allow(config.maxSubItems);
         }
 

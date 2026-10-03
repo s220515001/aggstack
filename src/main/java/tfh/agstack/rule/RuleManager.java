@@ -81,7 +81,7 @@ public class RuleManager {
         StackRule ruleA = null;
         StackRule ruleB = null;
         for (StackRule rule : rules) {
-            if (rule.deny()) continue; // 已处理
+            if (rule.deny()) continue;
             if (ruleA == null && matchesSingle(a, rule)) {
                 ruleA = rule;
             }
@@ -101,13 +101,27 @@ public class RuleManager {
     }
 
     /**
-     * 检查单个物品是否匹配规则（ID/标签 + NBT）
+     * 获取物品匹配的最高优先级允许规则的优先级值。
+     * 如果物品不匹配任何非拒绝规则，返回 Integer.MIN_VALUE。
+     */
+    public int getHighestPriority(ItemStack stack) {
+        if (server == null || stack.isEmpty()) return Integer.MIN_VALUE;
+        for (StackRule rule : rules) {
+            if (rule.deny()) continue;
+            if (matchesSingle(stack, rule)) {
+                return rule.priority();
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /**
+     * 检查单个物品是否匹配某条规则（ID/标签 + NBT）。
      */
     private boolean matchesSingle(ItemStack stack, StackRule rule) {
         String match = rule.match();
 
         if (match.startsWith("#")) {
-            // 标签匹配
             Identifier tagId = Identifier.tryParse(match.substring(1));
             if (tagId == null) {
                 Agstack.LOGGER.warn("Invalid tag ID in rule: {}", match);
@@ -117,7 +131,6 @@ public class RuleManager {
             RegistryEntry<Item> entry = stack.getItem().getRegistryEntry();
             return entry.isIn(tagKey);
         } else {
-            // 物品 ID 匹配（直接比较 Item 对象）
             Identifier itemId = Identifier.tryParse(match);
             if (itemId == null) {
                 Agstack.LOGGER.warn("Invalid item ID in rule: {}", match);
@@ -128,7 +141,6 @@ public class RuleManager {
             if (stack.getItem() != targetItem) return false;
         }
 
-        // NBT 匹配（精确）
         if (rule.nbt() != null) {
             NbtComponent nbtComponent = stack.get(DataComponentTypes.CUSTOM_DATA);
             NbtCompound stackNbt = nbtComponent != null ? nbtComponent.copyNbt() : null;
@@ -138,8 +150,6 @@ public class RuleManager {
 
         return true;
     }
-
-    // ==================== 匹配结果 ====================
 
     public record RuleMatch(Type type, int max) {
         public enum Type { ALLOW, DENY, NONE }

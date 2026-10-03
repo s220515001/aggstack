@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import tfh.agstack.command.RulesReloadCommand;
 import tfh.agstack.component.ModDataComponents;
 import tfh.agstack.config.ModConfig;
+import tfh.agstack.enchantment.ModEnchantments;
 import tfh.agstack.network.*;
 import tfh.agstack.rule.RuleManager;
 import tfh.agstack.trash.TrashManager;
@@ -22,6 +23,7 @@ public class Agstack implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
+		ModEnchantments.initialize();
 		ModDataComponents.register();
 		ModConfig.load();
 

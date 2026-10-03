@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import tfh.agstack.AgstackClient;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
+import tfh.agstack.config.ModConfig;
 import tfh.agstack.network.CycleArmorPrimaryPayload;
 import tfh.agstack.network.CyclePrimaryPayload;
 import tfh.agstack.network.CycleSlotPrimaryPayload;
@@ -24,6 +25,8 @@ public class MouseMixin {
     @Inject(method = "onMouseScroll", at = @At("HEAD"), cancellable = true)
     private void onMouseScroll(long window, double horizontal, double vertical, CallbackInfo ci) {
         MinecraftClient client = MinecraftClient.getInstance();
+        ModConfig config = ModConfig.get();
+
         boolean ctrlDown = net.minecraft.client.util.InputUtil.isKeyPressed(
                 client.getWindow().getHandle(),
                 GLFW.GLFW_KEY_LEFT_CONTROL
@@ -31,6 +34,21 @@ public class MouseMixin {
                 client.getWindow().getHandle(),
                 GLFW.GLFW_KEY_RIGHT_CONTROL
         );
+
+        // 新增：如果启用“疾跑禁用滚轮”，且疾跑键（左/右Ctrl）按下，则直接拦截所有滚轮事件（包括 Ctrl+滚轮）
+        if (config.disableScrollWhileSprinting) {
+            boolean sprintKeyDown = net.minecraft.client.util.InputUtil.isKeyPressed(
+                    client.getWindow().getHandle(),
+                    GLFW.GLFW_KEY_LEFT_CONTROL
+            ) || net.minecraft.client.util.InputUtil.isKeyPressed(
+                    client.getWindow().getHandle(),
+                    GLFW.GLFW_KEY_RIGHT_CONTROL
+            );
+            if (sprintKeyDown) {
+                ci.cancel();
+                return;
+            }
+        }
 
         int armorSwitchKey = AgstackClient.getArmorSwitchKeyCode();
         boolean armorSwitchDown = net.minecraft.client.util.InputUtil.isKeyPressed(
@@ -47,7 +65,6 @@ public class MouseMixin {
                 double mouseX = client.mouse.getX() / scaleFactor;
                 double mouseY = client.mouse.getY() / scaleFactor;
 
-                // 手动遍历槽位
                 Slot hoveredSlot = null;
                 int guiLeft = accessor.getX();
                 int guiTop = accessor.getY();
@@ -67,7 +84,6 @@ public class MouseMixin {
                     if (comp != null && !comp.isEmpty()) {
                         ci.cancel();
                         int direction = vertical > 0 ? 1 : -1;
-                        // 使用新构造器：syncId, inventory类名, 槽位索引, direction
                         String invClassName = hoveredSlot.inventory.getClass().getName();
                         int slotIndex = hoveredSlot.getIndex();
                         ClientPlayNetworking.send(new CycleSlotPrimaryPayload(
@@ -79,7 +95,6 @@ public class MouseMixin {
                         return;
                     }
                 }
-                // 未命中聚合槽，不拦截
                 return;
             } else {
                 // 无 GUI：切换主手聚合物品
@@ -106,17 +121,16 @@ public class MouseMixin {
             int direction = vertical > 0 ? 1 : -1;
             int armorSlot = -1;
             if (net.minecraft.client.util.InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_1)) {
-                armorSlot = 3; // 头盔
+                armorSlot = 3;
             } else if (net.minecraft.client.util.InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_2)) {
-                armorSlot = 2; // 胸甲
+                armorSlot = 2;
             } else if (net.minecraft.client.util.InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_3)) {
-                armorSlot = 1; // 护腿
+                armorSlot = 1;
             } else if (net.minecraft.client.util.InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_4)) {
-                armorSlot = 0; // 靴子
+                armorSlot = 0;
             }
             ClientPlayNetworking.send(new CycleArmorPrimaryPayload(armorSlot, direction));
             return;
         }
-        // 不拦截其他情况
     }
 }

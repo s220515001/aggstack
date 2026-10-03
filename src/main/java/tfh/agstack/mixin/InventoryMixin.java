@@ -44,7 +44,6 @@ public abstract class InventoryMixin {
                     continue;
                 }
                 AggregatedStackComponent newComp = comp.addSubItem(stack.copy());
-                // 更新聚合栈，外层 Item 类型可能不变（因为主物品未变），但为了安全，重新创建外层
                 ItemStack newAggregated = AggregatedStackComponent.createAggregatedStack(newComp);
                 inv.setStack(i, newAggregated);
                 stack.setCount(0);
@@ -60,7 +59,10 @@ public abstract class InventoryMixin {
                     existing.get(ModDataComponents.AGGREGATED_STACK) == null &&
                     !ItemStack.areItemsAndComponentsEqual(existing, stack)) {
                 AggregatedStackComponent newComp = new AggregatedStackComponent(
-                        List.of(existing.copy(), stack.copy()), 0);
+                        List.of(existing.copy(), stack.copy()),
+                        0,
+                        false
+                );
                 ItemStack aggregated = AggregatedStackComponent.createAggregatedStack(newComp);
                 inv.setStack(i, aggregated);
                 stack.setCount(0);

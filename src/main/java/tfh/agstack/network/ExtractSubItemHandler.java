@@ -63,10 +63,12 @@ public class ExtractSubItemHandler implements ServerPlayNetworking.PlayPayloadHa
             }
 
             handler.setCursorStack(subItem);
-            // 发送光标更新包，使用 nextRevision()
+
+            // 关键修复：光标同步必须用 CURSOR_SYNC_ID（-1），
+            // 否则客户端会走 setStackInSlot(-1) 分支并抛出 IndexOutOfBoundsException。
             player.networkHandler.sendPacket(
                     new ScreenHandlerSlotUpdateS2CPacket(
-                            handler.syncId,
+                            ScreenHandlerSlotUpdateS2CPacket.UPDATE_CURSOR_SYNC_ID,
                             handler.nextRevision(),
                             -1,
                             subItem

@@ -28,8 +28,11 @@ public class ConfigScreen extends Screen {
     private ButtonWidget splitKeyButton;
     private ButtonWidget configKeyButton;
     private ButtonWidget blacklistButton;
+    private ButtonWidget resonanceButton;   // 新增：共鸣附魔入口
 
-    // 垃圾桶控件
+    private CyclingButtonWidget<Boolean> allowStackableToggle;
+    private CyclingButtonWidget<Boolean> disableScrollToggle;
+
     private CyclingButtonWidget<Boolean> trashEnabledToggle;
     private TextFieldWidget trashRetentionField;
 
@@ -67,6 +70,16 @@ public class ConfigScreen extends Screen {
         workingConfig.allowArmorDifferentMaterial = current.allowArmorDifferentMaterial;
         workingConfig.trashEnabled = current.trashEnabled;
         workingConfig.trashRetentionSeconds = current.trashRetentionSeconds;
+        workingConfig.allowStackableAggregation = current.allowStackableAggregation;
+        workingConfig.disableScrollWhileSprinting = current.disableScrollWhileSprinting;
+        // 共鸣附魔字段（用于子屏幕切换时保留）
+        workingConfig.resonanceEnabled = current.resonanceEnabled;
+        workingConfig.resonanceValueStrategy = current.resonanceValueStrategy;
+        workingConfig.resonanceEnchantmentStrategy = current.resonanceEnchantmentStrategy;
+        workingConfig.resonanceEnchantmentStackLimit = current.resonanceEnchantmentStackLimit;
+        workingConfig.resonanceDurabilityLimit = current.resonanceDurabilityLimit;
+        workingConfig.resonanceLowDurabilityThreshold = current.resonanceLowDurabilityThreshold;
+        workingConfig.blacklistedItems = new java.util.HashSet<>(current.blacklistedItems);
     }
 
     @Override
@@ -126,7 +139,21 @@ public class ConfigScreen extends Screen {
                 })
                 .dimensions(0, 0, 200, 20).build();
 
-        // 垃圾桶控件
+        // ========== 新增：共鸣附魔子菜单入口 ==========
+        resonanceButton = ButtonWidget.builder(Text.translatable("agstack.config.resonance.entry"), btn -> {
+                    if (client != null) {
+                        hasChildScreen = true;
+                        client.setScreen(new ResonanceConfigScreen(this));
+                    }
+                })
+                .dimensions(0, 0, 200, 20).build();
+
+        allowStackableToggle = CyclingButtonWidget.onOffBuilder(workingConfig.allowStackableAggregation)
+                .build(0, 0, 200, 20, Text.translatable("agstack.config.allow_stackable"));
+
+        disableScrollToggle = CyclingButtonWidget.onOffBuilder(workingConfig.disableScrollWhileSprinting)
+                .build(0, 0, 200, 20, Text.translatable("agstack.config.disable_scroll_sprint"));
+
         trashEnabledToggle = CyclingButtonWidget.onOffBuilder(workingConfig.trashEnabled)
                 .build(0, 0, 200, 20, Text.translatable("agstack.config.trash_enabled"));
         trashRetentionField = new TextFieldWidget(textRenderer, 0, 0, 100, 20, Text.empty());
@@ -154,8 +181,8 @@ public class ConfigScreen extends Screen {
     }
 
     private void updateMaxScroll() {
-        // 控件数：原有10个 + 武器开关 + 盔甲开关 + 垃圾桶开关 + 撤销时间 = 14个
-        int totalHeight = 14 * ITEM_SPACING;
+        // 控件数：原有 14 个 + 共鸣入口 1 个 = 15 个
+        int totalHeight = 15 * ITEM_SPACING;
         int availableHeight = height - CONTENT_START_Y - 60;
         maxScroll = Math.max(0, totalHeight - availableHeight);
     }
@@ -318,7 +345,33 @@ public class ConfigScreen extends Screen {
         blacklistButton.render(context, mouseX, mouseY, delta);
         currentY += ITEM_SPACING;
 
-        // 垃圾桶控件
+        // ========== 共鸣附魔子菜单入口 ==========
+        resonanceButton.setX(centerX - 100);
+        resonanceButton.setY(currentY);
+        resonanceButton.render(context, mouseX, mouseY, delta);
+        if (resonanceButton.isHovered()) {
+            context.drawTooltip(textRenderer,
+                    Text.translatable("agstack.config.resonance.entry.tooltip"), mouseX, mouseY);
+        }
+        currentY += ITEM_SPACING;
+
+        allowStackableToggle.setX(centerX - 100);
+        allowStackableToggle.setY(currentY);
+        allowStackableToggle.render(context, mouseX, mouseY, delta);
+        context.drawText(textRenderer, Text.translatable("agstack.config.allow_stackable.tooltip"), centerX - 100, currentY + 20, 0x888888, false);
+        if (allowStackableToggle.isHovered()) {
+            context.drawTooltip(textRenderer, Text.translatable("agstack.config.allow_stackable.detailed"), mouseX, mouseY);
+        }
+        currentY += ITEM_SPACING + 8;
+
+        disableScrollToggle.setX(centerX - 100);
+        disableScrollToggle.setY(currentY);
+        disableScrollToggle.render(context, mouseX, mouseY, delta);
+        if (disableScrollToggle.isHovered()) {
+            context.drawTooltip(textRenderer, Text.translatable("agstack.config.disable_scroll_sprint.tooltip"), mouseX, mouseY);
+        }
+        currentY += ITEM_SPACING;
+
         trashEnabledToggle.setX(centerX - 100);
         trashEnabledToggle.setY(currentY);
         trashEnabledToggle.render(context, mouseX, mouseY, delta);
@@ -333,7 +386,7 @@ public class ConfigScreen extends Screen {
         context.disableScissor();
 
         if (maxScroll > 0) {
-            int barHeight = Math.max(30, (int)((float)(height - 60 - CONTENT_START_Y) / (14 * ITEM_SPACING) * (height - 60 - CONTENT_START_Y)));
+            int barHeight = Math.max(30, (int)((float)(height - 60 - CONTENT_START_Y) / (15 * ITEM_SPACING) * (height - 60 - CONTENT_START_Y)));
             int barY = CONTENT_START_Y + (int)((float)scrollOffset / maxScroll * (height - 60 - CONTENT_START_Y - barHeight));
             context.fill(width - 6, barY, width - 2, barY + barHeight, 0xFFAAAAAA);
         }
@@ -404,6 +457,18 @@ public class ConfigScreen extends Screen {
             blacklistButton.mouseClicked(mouseX, mouseY, button);
             return true;
         }
+        if (resonanceButton.isMouseOver(mouseX, mouseY)) {
+            resonanceButton.mouseClicked(mouseX, mouseY, button);
+            return true;
+        }
+        if (allowStackableToggle.isMouseOver(mouseX, mouseY)) {
+            allowStackableToggle.mouseClicked(mouseX, mouseY, button);
+            return true;
+        }
+        if (disableScrollToggle.isMouseOver(mouseX, mouseY)) {
+            disableScrollToggle.mouseClicked(mouseX, mouseY, button);
+            return true;
+        }
         if (trashEnabledToggle.isMouseOver(mouseX, mouseY)) {
             trashEnabledToggle.mouseClicked(mouseX, mouseY, button);
             return true;
@@ -420,6 +485,8 @@ public class ConfigScreen extends Screen {
         workingConfig.deathDrop = deathDropButton.getValue();
         workingConfig.creativeAutoStack = creativeAutoToggle.getValue();
         workingConfig.trashEnabled = trashEnabledToggle.getValue();
+        workingConfig.allowStackableAggregation = allowStackableToggle.getValue();
+        workingConfig.disableScrollWhileSprinting = disableScrollToggle.getValue();
 
         try {
             int val = Integer.parseInt(maxSubItemsField.getText());
@@ -432,6 +499,19 @@ public class ConfigScreen extends Screen {
                 workingConfig.trashRetentionSeconds = seconds;
             }
         } catch (NumberFormatException ignored) {}
+
+        // ========== 关键：从全局配置重新同步共鸣附魔字段 ==========
+        // 因为 ResonanceConfigScreen 可能已经修改并保存了这些字段，
+        // 而本屏幕的 workingConfig 是打开时的快照，会覆盖它们。
+        ModConfig latest = ModConfig.get();
+        workingConfig.resonanceEnabled = latest.resonanceEnabled;
+        workingConfig.resonanceValueStrategy = latest.resonanceValueStrategy;
+        workingConfig.resonanceEnchantmentStrategy = latest.resonanceEnchantmentStrategy;
+        workingConfig.resonanceEnchantmentStackLimit = latest.resonanceEnchantmentStackLimit;
+        workingConfig.resonanceDurabilityLimit = latest.resonanceDurabilityLimit;
+        workingConfig.resonanceLowDurabilityThreshold = latest.resonanceLowDurabilityThreshold;
+        // 黑名单同理（BlacklistScreen 已经保存过了）
+        workingConfig.blacklistedItems = new java.util.HashSet<>(latest.blacklistedItems);
 
         ModConfig.updateFrom(workingConfig);
         if (client.getNetworkHandler() != null) {

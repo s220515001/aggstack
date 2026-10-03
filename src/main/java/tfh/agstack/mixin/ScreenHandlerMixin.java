@@ -15,8 +15,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import tfh.agstack.component.AggregatedStackComponent;
 import tfh.agstack.component.ModDataComponents;
 import tfh.agstack.config.ModConfig;
+import tfh.agstack.resonance.ResonanceCalculator;
 import tfh.agstack.util.AggregationHelper;
 import tfh.agstack.util.DropFlag;
+import tfh.agstack.util.FurnaceAggregatedSplitter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +44,6 @@ public abstract class ScreenHandlerMixin {
 
     private static final Set<Class<?>> DISALLOWED_HANDLERS = Set.of(
             CraftingScreenHandler.class,
-            AbstractFurnaceScreenHandler.class,
             BrewingStandScreenHandler.class,
             MerchantScreenHandler.class,
             GrindstoneScreenHandler.class,
@@ -62,24 +63,69 @@ public abstract class ScreenHandlerMixin {
         return true;
     }
 
+    private boolean isFurnaceHandler(ScreenHandler handler) {
+        return handler instanceof AbstractFurnaceScreenHandler;
+    }
+
+    private boolean isFurnaceInputSlot(ScreenHandler handler, int slotIndex) {
+        if (!isFurnaceHandler(handler)) return false;
+        return slotIndex == 0;
+    }
+
+    private boolean isFurnaceFuelSlot(ScreenHandler handler, int slotIndex) {
+        if (!isFurnaceHandler(handler)) return false;
+        return slotIndex == 1;
+    }
+
+    private boolean isFurnaceOutputSlot(ScreenHandler handler, int slotIndex) {
+        if (!isFurnaceHandler(handler)) return false;
+        return slotIndex == 2;
+    }
+
     @Inject(method = "internalOnSlotClick", at = @At("HEAD"), cancellable = true)
     private void onSlotClick(int slotIndex, int button, SlotActionType actionType,
                              PlayerEntity player, CallbackInfo ci) {
         ScreenHandler handler = (ScreenHandler) (Object) this;
         ModConfig config = ModConfig.get();
 
+        // ========== 点击空白处丢弃聚合物品 ==========
         if (slotIndex == -1 && actionType == SlotActionType.PICKUP && button == 0) {
             ItemStack cursor = getCursorStack();
             if (!cursor.isEmpty()) {
                 AggregatedStackComponent comp = cursor.get(ModDataComponents.AGGREGATED_STACK);
                 if (comp != null && !comp.isEmpty()) {
+                    if (comp.isFurnaceMode()) {
+                        ci.cancel();
+                        return;
+                    }
+                    ItemStack primary = comp.getPrimary().copy();
+                    primary.setCount(1);
+
+                    // 规则 X：取出前应用
+                    ResonanceCalculator.applyRuleX(primary);
+
+                    ItemStack newCursor = ItemStack.EMPTY;
+                    ItemStack primaryOrig = comp.getPrimary();
+                    if (primaryOrig.getCount() > 1) {
+                        ItemStack newPrimary = primaryOrig.copy();
+                        newPrimary.setCount(newPrimary.getCount() - 1);
+                        // 同步规则 X 修改的耐久到新主物品
+                        newPrimary.setDamage(primary.getDamage());
+                        AggregatedStackComponent newComp = comp.withUpdatedPrimary(newPrimary);
+                        newCursor = AggregatedStackComponent.createAggregatedStack(newComp);
+                    } else {
+                        AggregatedStackComponent newComp = comp.removeSubItem(comp.primaryIndex());
+                        if (newComp != null && !newComp.isEmpty()) {
+                            newCursor = AggregatedStackComponent.createAggregatedStack(newComp);
+                        }
+                    }
                     DropFlag.setSkipDropProcessing(true);
                     try {
-                        player.dropItem(cursor, true, false);
+                        player.dropItem(primary, true, false);
                     } finally {
                         DropFlag.clear();
                     }
-                    setCursorStack(ItemStack.EMPTY);
+                    setCursorStack(newCursor);
                     ci.cancel();
                     return;
                 }
@@ -96,10 +142,79 @@ public abstract class ScreenHandlerMixin {
         boolean isPlayerInventory = slot.inventory instanceof PlayerInventory;
         boolean allowed = isAllowedContainer(handler);
 
+        // ==================== 熔炉槽位特殊处理 ====================
+
+        if (isFurnaceOutputSlot(handler, slotIndex)) {
+            if (slotComp != null && slotComp.isFurnaceMode()) {
+                if (actionType == SlotActionType.PICKUP || actionType == SlotActionType.QUICK_MOVE) {
+                    FurnaceAggregatedSplitter.splitAndGiveToPlayer(
+                            slotComp, player, player.getInventory());
+                    slot.setStack(ItemStack.EMPTY);
+                    ci.cancel();
+                    return;
+                }
+            }
+            if (actionType == SlotActionType.PICKUP && !cursor.isEmpty()) {
+                ci.cancel();
+                return;
+            }
+            if (actionType == SlotActionType.QUICK_MOVE && !slotStack.isEmpty()) {
+                return;
+            }
+            return;
+        }
+
+        if (isFurnaceFuelSlot(handler, slotIndex)) {
+            if (cursorComp != null) {
+                ci.cancel();
+                return;
+            }
+            if (slotComp != null && actionType == SlotActionType.PICKUP && !cursor.isEmpty()) {
+                ci.cancel();
+                return;
+            }
+            return;
+        }
+
+        if (isFurnaceInputSlot(handler, slotIndex)) {
+            if (cursorComp != null && cursorComp.isFurnaceMode()) {
+                ci.cancel();
+                return;
+            }
+            if (cursorComp != null && !cursorComp.isFurnaceMode()) {
+                if (!isValidForFurnaceInput(cursorComp)) {
+                    ci.cancel();
+                    return;
+                }
+            }
+        }
+
+        if (cursorComp != null && cursorComp.isFurnaceMode()) {
+            if (!isFurnaceOutputSlot(handler, slotIndex)) {
+                ci.cancel();
+                return;
+            }
+        }
+
+        if (slotComp != null && !slotComp.isFurnaceMode() && isFurnaceOutputSlot(handler, slotIndex)) {
+            ci.cancel();
+            return;
+        }
+
+        // ==================== 原有逻辑 ====================
+
+        // Shift + Q / 丢弃键：整组丢弃聚合槽
         if (actionType == SlotActionType.THROW && slotComp != null) {
+            if (slotComp.isFurnaceMode()) {
+                ci.cancel();
+                return;
+            }
+            // 规则 X：整组丢弃时，对每个子物品应用规则 X
+            AggregatedStackComponent updated = applyRuleXToAll(slotComp);
+            ItemStack toDrop = AggregatedStackComponent.createAggregatedStack(updated);
             DropFlag.setSkipDropProcessing(true);
             try {
-                player.dropItem(slotStack, true, false);
+                player.dropItem(toDrop, true, false);
             } finally {
                 DropFlag.clear();
             }
@@ -116,6 +231,10 @@ public abstract class ScreenHandlerMixin {
                 return;
             }
             if (slotComp != null) {
+                if (slotComp.isFurnaceMode()) {
+                    ci.cancel();
+                    return;
+                }
                 splitOneItemFromAggregated(slot, slotComp, player);
                 justSplitAggregated = true;
                 lastSplitSlot = slotIndex;
@@ -133,7 +252,6 @@ public abstract class ScreenHandlerMixin {
 
         if (slotComp == null && slotStack.isEmpty() && !cursor.isEmpty()) {
             if (cursorComp != null) {
-                // 放置聚合槽到空格，直接复制，Item 类型正确（因为 cursor 本身就是正确的）
                 slot.setStack(cursor.copy());
                 setCursorStack(ItemStack.EMPTY);
                 ci.cancel();
@@ -152,7 +270,7 @@ public abstract class ScreenHandlerMixin {
             }
         }
 
-        // 拖拽创建聚合槽（两个普通物品）
+        // 拖拽创建聚合槽
         if (slotComp == null && !slotStack.isEmpty() && !cursor.isEmpty() &&
                 AggregationHelper.canAggregate(cursor, slotStack) &&
                 cursorComp == null &&
@@ -171,10 +289,13 @@ public abstract class ScreenHandlerMixin {
         }
 
         if (slotComp != null) {
+            if (slotComp.isFurnaceMode()) {
+                ci.cancel();
+                return;
+            }
 
             if (actionType == SlotActionType.PICKUP && button == 0) {
 
-                // 合并两个聚合槽
                 if (cursorComp != null && AggregationHelper.canAggregate(cursor, slotStack)) {
                     if (containsBlacklisted(cursorComp)) {
                         ci.cancel();
@@ -185,14 +306,16 @@ public abstract class ScreenHandlerMixin {
                     return;
                 }
 
+                // 取出整个聚合槽到光标 → 应用规则 X 到每个子物品
                 if (cursor.isEmpty()) {
-                    setCursorStack(slotStack.copy());
+                    AggregatedStackComponent updated = applyRuleXToAll(slotComp);
+                    ItemStack extracted = AggregatedStackComponent.createAggregatedStack(updated);
+                    setCursorStack(extracted);
                     slot.setStack(ItemStack.EMPTY);
                     ci.cancel();
                     return;
                 }
 
-                // Shift+左键将光标上的普通物品添加到聚合槽
                 if (player.isSneaking() && cursorComp == null && AggregationHelper.canAggregate(cursor, slotStack)) {
                     if (slotComp.getSubItemCount() < config.maxSubItems && !config.isBlacklisted(cursor)) {
                         AggregatedStackComponent newComp = slotComp.addSubItem(cursor.copy());
@@ -204,13 +327,10 @@ public abstract class ScreenHandlerMixin {
                     return;
                 }
 
-                // 普通交换：如果光标是普通物品，允许交换，但需保证外层 Item 正确
                 ItemStack temp = slotStack.copy();
                 if (cursorComp != null) {
-                    // 光标是聚合槽，直接放入
                     slot.setStack(cursor.copy());
                 } else {
-                    // 光标是普通物品，直接放入（但普通物品不能放入聚合槽，原版行为？我们允许交换）
                     slot.setStack(cursor.copy());
                 }
                 setCursorStack(temp);
@@ -226,7 +346,45 @@ public abstract class ScreenHandlerMixin {
         }
     }
 
-    // ==================== 辅助方法 ====================
+    /**
+     * 对聚合槽内所有子物品应用规则 X，返回更新后的组件。
+     */
+    @Unique
+    private AggregatedStackComponent applyRuleXToAll(AggregatedStackComponent comp) {
+        if (comp == null || comp.isEmpty()) return comp;
+        List<ItemStack> newItems = new ArrayList<>(comp.subItems().size());
+        for (ItemStack sub : comp.subItems()) {
+            ItemStack copy = sub.copy();
+            ResonanceCalculator.applyRuleX(copy);
+            newItems.add(copy);
+        }
+        return new AggregatedStackComponent(newItems, comp.primaryIndex(), comp.furnaceMode());
+    }
+
+    @Unique
+    private boolean isValidForFurnaceInput(AggregatedStackComponent comp) {
+        List<ItemStack> subItems = comp.subItems();
+        if (subItems.size() <= 1) return true;
+
+        var firstItem = subItems.get(0).getItem();
+        boolean sameId = true;
+        for (int i = 1; i < subItems.size(); i++) {
+            if (subItems.get(i).getItem() != firstItem) {
+                sameId = false;
+                break;
+            }
+        }
+        if (sameId) return true;
+
+        for (int i = 0; i < subItems.size(); i++) {
+            for (int j = i + 1; j < subItems.size(); j++) {
+                if (!AggregationHelper.canAggregate(subItems.get(i), subItems.get(j))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
 
     @Unique
     private boolean containsBlacklisted(AggregatedStackComponent comp) {
@@ -270,13 +428,13 @@ public abstract class ScreenHandlerMixin {
         List<ItemStack> currentBatch = new ArrayList<>();
         for (ItemStack sub : allSubItems) {
             if (currentBatch.size() >= maxSub) {
-                aggregates.add(new AggregatedStackComponent(new ArrayList<>(currentBatch), 0));
+                aggregates.add(new AggregatedStackComponent(new ArrayList<>(currentBatch), 0, false));
                 currentBatch.clear();
             }
             currentBatch.add(sub.copy());
         }
         if (!currentBatch.isEmpty()) {
-            aggregates.add(new AggregatedStackComponent(new ArrayList<>(currentBatch), 0));
+            aggregates.add(new AggregatedStackComponent(new ArrayList<>(currentBatch), 0, false));
         }
 
         List<Slot> slotsToFill = new ArrayList<>();
@@ -308,7 +466,6 @@ public abstract class ScreenHandlerMixin {
         int available = maxItems - currentCount;
 
         if (available <= 0) {
-            // 交换两个聚合槽
             slot.setStack(cursorStack.copy());
             setCursorStack(slotStack.copy());
             return;
@@ -325,10 +482,10 @@ public abstract class ScreenHandlerMixin {
             added++;
         }
 
-        // 目标聚合槽的主索引保持不变
         AggregatedStackComponent newTargetComp = new AggregatedStackComponent(
                 newTargetItems,
-                targetComp.primaryIndex()
+                targetComp.primaryIndex(),
+                false
         );
         ItemStack newSlotStack = AggregatedStackComponent.createAggregatedStack(newTargetComp);
         slot.setStack(newSlotStack);
@@ -341,7 +498,8 @@ public abstract class ScreenHandlerMixin {
             if (newPrimary < 0) newPrimary = 0;
             AggregatedStackComponent newSourceComp = new AggregatedStackComponent(
                     new ArrayList<>(remaining),
-                    newPrimary
+                    newPrimary,
+                    false
             );
             ItemStack newCursor = AggregatedStackComponent.createAggregatedStack(newSourceComp);
             setCursorStack(newCursor);
@@ -351,6 +509,10 @@ public abstract class ScreenHandlerMixin {
     @Unique
     private void splitOneItemFromAggregated(Slot slot, AggregatedStackComponent comp, PlayerEntity player) {
         ItemStack primary = comp.getPrimary().copy();
+
+        // 规则 X：从聚合槽中取出单个物品
+        ResonanceCalculator.applyRuleX(primary);
+
         ItemStack splitItem;
         if (primary.getCount() > 1) {
             splitItem = primary.copy();
@@ -387,7 +549,7 @@ public abstract class ScreenHandlerMixin {
     @Unique
     private void createAggregatedFromTwoStacks(Slot slot, ItemStack slotStack, ItemStack cursorStack) {
         AggregatedStackComponent newComp = new AggregatedStackComponent(
-                List.of(cursorStack.copy(), slotStack.copy()), 0);
+                List.of(cursorStack.copy(), slotStack.copy()), 0, false);
         ItemStack aggregated = AggregatedStackComponent.createAggregatedStack(newComp);
         slot.setStack(aggregated);
         setCursorStack(ItemStack.EMPTY);
@@ -399,6 +561,10 @@ public abstract class ScreenHandlerMixin {
         ModConfig config = ModConfig.get();
         if (cursorStack.isEmpty()) {
             ItemStack primary = comp.getPrimary().copy();
+
+            // 规则 X：右键取出
+            ResonanceCalculator.applyRuleX(primary);
+
             if (primary.getMaxCount() > 1) {
                 int half = (int) Math.ceil(primary.getCount() / 2.0);
                 ItemStack halfStack = primary.copy();
